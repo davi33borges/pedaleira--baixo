@@ -36,7 +36,7 @@ jobs:
 
       - name: Configurar
         shell: pwsh
-        run: cmake -S windows -B windows/build -G "Visual Studio 17 2022" -A x64 -DSONARBASS_VERSION=1.0.${{ github.run_number }} $env:ASIO_FLAG
+        run: cmake -S windows -B windows/build -A x64 "-DSONARBASS_VERSION=1.0.${{ github.run_number }}" $env:ASIO_FLAG
 
       - name: Compilar
         run: cmake --build windows/build --config Release --parallel
