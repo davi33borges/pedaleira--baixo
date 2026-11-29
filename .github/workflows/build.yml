@@ -28,8 +28,8 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::Falta o secret KEYSTORE_BASE64: sem ele o APK não instala por cima da versão anterior."
-            exit 1
+            echo "::warning::Sem o secret KEYSTORE_BASE64: APK de teste com chave temporária (não instala por cima depois)."
+            exit 0
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
