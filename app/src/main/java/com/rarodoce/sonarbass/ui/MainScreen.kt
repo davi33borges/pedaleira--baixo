@@ -419,15 +419,24 @@ private fun SettingsPanel(vm: MainViewModel, onClose: () -> Unit) {
                     Text(if (info[0] > 0) "${info[0]} Hz · buffer ${info[2]} amostras" else "Áudio parado", color = Ink, fontSize = 13.sp, fontFamily = Mono)
                     Text("Atraso total estimado: %.1f ms".format(info[6] / 10f), color = if (info[6] > 200) Accent else Ok, fontSize = 13.sp,
                         modifier = Modifier.padding(top = 4.dp))
-                    Text("Até ~15 ms é confortável para tocar. Acima disso, use uma placa USB e \"Mínimo atraso\".",
+                    if (info[0] > 0) {
+                        Text("Entrada %.1f ms · Saída %.1f ms".format(info[11] / 10f, info[12] / 10f), color = InkDim, fontSize = 11.sp, fontFamily = Mono)
+                        val fast = info[9] == 1 && info[10] == 1
+                        Text(
+                            "Caminho rápido (MMAP): saída ${if (info[9] == 1) "sim" else "não"} · entrada ${if (info[10] == 1) "sim" else "não"}",
+                            color = if (fast) Ok else Accent, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp),
+                        )
+                        Text("Bloco: saída ${info[1]} · entrada ${info[13]} amostras", color = InkDim, fontSize = 11.sp, fontFamily = Mono)
+                    }
+                    Text("Até ~15 ms é confortável para tocar. Se o caminho rápido aparecer \"não\", o aparelho/placa não oferece o modo de menor atraso.",
                         color = InkDim, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
                     SectionTitle("ESTABILIDADE", Modifier.padding(top = 10.dp))
                     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(2 to "Mínimo atraso", 4 to "Equilibrado", 8 to "Aparelho fraco").forEach { (mul, l) ->
+                        listOf(1 to "Ultra baixo (pode estalar)", 2 to "Mínimo atraso", 4 to "Equilibrado", 8 to "Aparelho fraco").forEach { (mul, l) ->
                             SmallButton(l, Accent, Modifier.fillMaxWidth(), filled = vm.bufferMul == mul) { vm.changeBuffer(mul) }
                         }
                     }
-                    Text("Se o som estalar, suba um nível.", color = InkDim, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+                    Text("Comece no Ultra baixo; se estalar, suba um nível.", color = InkDim, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
                     SmallButton("Reiniciar áudio", Ink, Modifier.padding(top = 10.dp)) { vm.restart() }
                 }
                 SettingsColumn("MIDI", m(if (wide) Modifier.weight(1f) else Modifier)) {

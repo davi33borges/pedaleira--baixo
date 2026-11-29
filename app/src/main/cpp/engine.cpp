@@ -4,6 +4,7 @@
 #include <cstring>
 #include <oboe/Oboe.h>
 #include <oboe/FullDuplexStream.h>
+#include <oboe/OboeExtensions.h>
 #include <android/log.h>
 #include <atomic>
 #include <chrono>
@@ -75,9 +76,10 @@ public:
           ->setFormat(oboe::AudioFormat::Float)->setSampleRate(out->getSampleRate())
           ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
           ->setChannelCount(oboe::ChannelCount::Stereo)->setChannelConversionAllowed(true)
-          ->setInputPreset(oboe::InputPreset::Unprocessed)   // sem controle automático de ganho nem filtros do Android
+          ->setInputPreset(oboe::InputPreset::VoicePerformance)   // caminho de gravação para tocar ao vivo (menor atraso)
           ->setErrorCallback(this);
         r = ib.openStream(in);
+        if (r != oboe::Result::OK) { ib.setInputPreset(oboe::InputPreset::Unprocessed); r = ib.openStream(in); }
         if (r != oboe::Result::OK) { ib.setChannelCount(oboe::ChannelCount::Mono); r = ib.openStream(in); }
         if (r != oboe::Result::OK && inDevice != 0) { ib.setDeviceId(0); r = ib.openStream(in); }
         if (r != oboe::Result::OK) { LOGE("entrada: %s", oboe::convertToText(r)); out->close(); out.reset(); return false; }
@@ -86,7 +88,7 @@ public:
         out->setBufferSizeInFrames(out->getFramesPerBurst() * bufferMul);
         setSharedInputStream(in);
         setSharedOutputStream(out);
-        setNumInputBurstsCushion(1);
+        setNumInputBurstsCushion(bufferMul <= 1 ? 0 : 1);   // no modo ultra, sem folga na entrada
         {
             std::lock_guard<std::mutex> g(lock);
             for (auto& e : effects) e->prepare(sampleRate);
@@ -353,22 +355,28 @@ JNI(void, nativeLoadIR)(JNIEnv* env, jobject, jfloatArray data, jint rate) {
     }
 }
 
-/** [taxa, burst, buffer, canais de entrada, id saída, id entrada, latência total estimada em décimos de ms] */
+/** [taxa, burst, buffer, canais de entrada, id saída, id entrada, latência total (décimos de ms),
+ *   saída exclusiva, entrada exclusiva, saída MMAP, entrada MMAP, latência entrada, latência saída (décimos), burst entrada] */
 JNI(jintArray, nativeStreamInfo)(JNIEnv* env, jobject) {
     auto& e = E();
-    jint v[7] = {0, 0, 0, 0, 0, 0, 0};
+    jint v[14] = {0};
     if (e.out && e.in) {
         v[0] = e.out->getSampleRate(); v[1] = e.out->getFramesPerBurst(); v[2] = e.out->getBufferSizeInFrames();
         v[3] = e.inChannels; v[4] = e.out->getDeviceId(); v[5] = e.in->getDeviceId();
-        double ms = 0;
         auto lo = e.out->calculateLatencyMillis();
         auto li = e.in->calculateLatencyMillis();
-        if (lo) ms += lo.value(); else ms += 1000.0 * v[2] / std::max(1, v[0]);
-        if (li) ms += li.value(); else ms += 1000.0 * v[1] * 2 / std::max(1, v[0]);
-        v[6] = (jint)(ms * 10);
+        double mo = lo ? lo.value() : 1000.0 * v[2] / std::max(1, v[0]);
+        double mi = li ? li.value() : 1000.0 * e.in->getFramesPerBurst() * 2 / std::max(1, v[0]);
+        v[6] = (jint)((mo + mi) * 10);
+        v[7] = e.out->getSharingMode() == oboe::SharingMode::Exclusive;
+        v[8] = e.in->getSharingMode() == oboe::SharingMode::Exclusive;
+        v[9] = oboe::OboeExtensions::isMMapUsed(e.out.get());
+        v[10] = oboe::OboeExtensions::isMMapUsed(e.in.get());
+        v[11] = (jint)(mi * 10); v[12] = (jint)(mo * 10);
+        v[13] = e.in->getFramesPerBurst();
     }
-    jintArray a = env->NewIntArray(7);
-    env->SetIntArrayRegion(a, 0, 7, v);
+    jintArray a = env->NewIntArray(14);
+    env->SetIntArrayRegion(a, 0, 14, v);
     return a;
 }
 

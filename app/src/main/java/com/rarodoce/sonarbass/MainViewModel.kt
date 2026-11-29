@@ -52,7 +52,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var inGainDb by mutableFloatStateOf(prefs.getFloat("inGain", 0f)); private set
     var masterDb by mutableFloatStateOf(prefs.getFloat("master", 0f)); private set
     var bufferMul by mutableIntStateOf(prefs.getInt("bufferMul", 2)); private set
-    var streamInfo by mutableStateOf(IntArray(7)); private set
+    var streamInfo by mutableStateOf(IntArray(14)); private set
     var inLevel by mutableFloatStateOf(0f); private set
     var outLevelL by mutableFloatStateOf(0f); private set
     var outLevelR by mutableFloatStateOf(0f); private set
