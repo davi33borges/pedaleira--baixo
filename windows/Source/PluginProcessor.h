@@ -9,7 +9,7 @@
 class SonarBassProcessor : public juce::AudioProcessor {
 public:
     SonarBassProcessor();
-    ~SonarBassProcessor() override = default;
+    ~SonarBassProcessor() override;
 
     // ---- AudioProcessor ----
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
@@ -68,14 +68,23 @@ public:
     void updateMute() { chain.mute = tunerOpen && tunerMute; }
 
     // MIDI learn: alvo >= 0 é o índice do parâmetro; especiais abaixo
-    enum Special { PRESET_PREV = -2, PRESET_NEXT = -3, TAP = -4, TUNER = -5, NONE = -1000 };
+    enum Special { PRESET_PREV = -2, PRESET_NEXT = -3, TAP = -4, TUNER = -5, RECORD = -6, NONE = -1000 };
     std::atomic<int> learnTarget { NONE };
     std::array<std::atomic<int>, 16 * 128> ccMap;
     juce::String mappingLabel(int target) const;
     void clearMapping(int target);
     int paramIndex(int fx, int p) const;     // índice em getParameters()
     int onIndex(int fx) const;
-    std::atomic<int> pendingPrev { 0 }, pendingNext { 0 }, pendingTap { 0 }, pendingTuner { 0 };
+    std::atomic<int> pendingPrev { 0 }, pendingNext { 0 }, pendingTap { 0 }, pendingTuner { 0 }, pendingRec { 0 };
+
+    // gravação: WAV 24 bits em Documentos/SonarBass/Gravações (com efeitos; opcional o sinal limpo/DI)
+    juce::File recordingsFolder() const;
+    bool startRecording();
+    void stopRecording();
+    bool isRecording() const { return activeWet.load() != nullptr; }
+    double recordingSeconds() const;
+    bool recordDi = false;
+    juce::File lastRecording;
 
     std::atomic<float> cpuLoad { 0 };
     double currentSampleRate = 48000;
@@ -92,6 +101,11 @@ private:
     std::atomic<float>* rawInChannel = nullptr;
     std::atomic<float>* rawMaster = nullptr;
     std::vector<float> mono, outL, outR;
+    juce::TimeSliceThread recThread { "SonarBass gravação" };
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> wetWriter, diWriter;
+    juce::CriticalSection writerLock;
+    std::atomic<juce::AudioFormatWriter::ThreadedWriter*> activeWet { nullptr }, activeDi { nullptr };
+    std::atomic<juce::int64> recFrames { 0 };
     std::vector<int64_t> taps;
     float lastBpm = 0;
 

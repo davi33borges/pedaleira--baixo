@@ -87,6 +87,10 @@ public:
         }).detach();
     }
 
+    std::vector<float> recBuf = std::vector<float>(1 << 21);   // ~14 s de folga a 48 kHz
+    std::atomic<uint32_t> recW{0}, recR{0}, recDropped{0};
+    std::atomic<bool> recording{false};
+
     oboe::DataCallbackResult onBothStreamsReady(const void* inputData, int numIn, void* outputData, int numOut) override {
         const auto t0 = std::chrono::steady_clock::now();
         const float* inp = static_cast<const float*>(inputData);
@@ -106,6 +110,19 @@ public:
         chain.process(mono, bufL, bufR, n);
         for (int i = 0; i < n; ++i) { o[i * 2] = bufL[i]; o[i * 2 + 1] = bufR[i]; }
         for (int i = n; i < numOut; ++i) { o[i * 2] = 0; o[i * 2 + 1] = 0; }
+        if (recording.load(std::memory_order_relaxed)) {
+            // fila sem trava para a thread de gravação: L, R (com efeitos) e o sinal limpo (DI), por amostra
+            const uint32_t mask = (uint32_t)recBuf.size() - 1, need = (uint32_t)n * 3;
+            const uint32_t w = recW.load(std::memory_order_relaxed), r = recR.load(std::memory_order_acquire);
+            if (recBuf.size() - (w - r) >= need) {
+                for (int i = 0; i < n; ++i) {
+                    recBuf[(w + i * 3) & mask] = bufL[i];
+                    recBuf[(w + i * 3 + 1) & mask] = bufR[i];
+                    recBuf[(w + i * 3 + 2) & mask] = mono[i];
+                }
+                recW.store(w + need, std::memory_order_release);
+            } else recDropped.fetch_add(1, std::memory_order_relaxed);
+        }
         double used = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         Chain::storeMax(loadPeak, (float)(used / (numOut / chain.sampleRate)));
         return oboe::DataCallbackResult::Continue;
@@ -185,6 +202,27 @@ JNI(void, nativeLoadIR)(JNIEnv* env, jobject, jfloatArray data, jint rate) {
 
 /** [taxa, burst, buffer, canais de entrada, id saída, id entrada, latência total (décimos de ms),
  *   saída exclusiva, entrada exclusiva, saída MMAP, entrada MMAP, latência entrada, latência saída (décimos), burst entrada] */
+/** Liga/desliga a gravação (zera a fila ao ligar). */
+JNI(void, nativeRecord)(JNIEnv*, jobject, jboolean on) {
+    auto& e = E();
+    if (on) { e.recR.store(e.recW.load()); e.recDropped.store(0); }
+    e.recording.store(on);
+}
+
+/** Copia o que foi gravado desde a última leitura: trincas L, R, DI. Retorna quantos floats (múltiplo de 3). */
+JNI(jint, nativeRecRead)(JNIEnv* env, jobject, jfloatArray out) {
+    auto& e = E();
+    const uint32_t mask = (uint32_t)e.recBuf.size() - 1;
+    const uint32_t r = e.recR.load(std::memory_order_relaxed), w = e.recW.load(std::memory_order_acquire);
+    uint32_t n = std::min<uint32_t>(w - r, (uint32_t)env->GetArrayLength(out));
+    n -= n % 3;
+    const uint32_t first = std::min<uint32_t>(n, (uint32_t)e.recBuf.size() - (r & mask));
+    env->SetFloatArrayRegion(out, 0, (jsize)first, e.recBuf.data() + (r & mask));
+    if (n > first) env->SetFloatArrayRegion(out, (jsize)first, (jsize)(n - first), e.recBuf.data());
+    e.recR.store(r + n, std::memory_order_release);
+    return (jint)n;
+}
+
 JNI(jintArray, nativeStreamInfo)(JNIEnv* env, jobject) {
     auto& e = E();
     jint v[14] = {0};

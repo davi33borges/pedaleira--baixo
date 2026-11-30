@@ -14,6 +14,13 @@ constexpr int kMaxBlock = 4096;
 
 inline float dbToGain(float db) { return std::pow(10.f, db / 20.f); }
 inline float gainToDb(float g) { return 20.f * std::log10(std::max(g, 1e-9f)); }
+/** Saturação suave só acima de 0.7 (deixa o sinal normal intacto). */
+inline float softSat(float x) {
+    const float a = std::fabs(x);
+    if (a <= 0.7f) return x;
+    const float y = 0.7f + 0.5f * std::tanh((a - 0.7f) / 0.5f);
+    return x < 0 ? -y : y;
+}
 inline float msCoef(float ms, float sr) { return std::exp(-1.f / std::max(ms * 0.001f * sr, 1.f)); }
 
 // ------------------------------------------------------------------ biquad
@@ -93,18 +100,22 @@ inline Param T(const char* k, const char* n, bool d) {
 struct Effect {
     virtual ~Effect() = default;
     std::string id, name;
-    std::vector<Param> params;     // o último é sempre "level" (volume de saída do efeito)
+    std::vector<Param> params;     // "level" (volume do efeito) fica em levelIdx; extras vêm depois
     std::vector<float> v;
     bool stereoOut = false;        // chorus, delay e reverb geram estéreo
     float sr = 48000.f;
     float meter = 0.f;             // medidor do efeito (redução do comp, gate fechado...)
 
+    size_t levelIdx = 0;
     void finishParams() {
+        levelIdx = params.size();
         params.push_back(P("level", "Volume", -24, 12, 0, "dB"));
         v.clear();
         for (auto& p : params) v.push_back(p.def);
     }
-    float level() const { return dbToGain(v.back()); }
+    /** Controles novos entram depois do Volume, para os presets antigos (lista por posição) continuarem certos. */
+    void extra(const Param& p) { params.push_back(p); v.push_back(p.def); }
+    float level() const { return dbToGain(v[levelIdx]); }
     virtual void prepare(float rate) { sr = rate; update(); }
     virtual void update() = 0;
     /** L e R; se !stereo, só L tem sinal (mono). Efeitos mono processam R também quando já é estéreo. */
@@ -206,8 +217,8 @@ struct Octaver : Effect {
     float env = 0, ff1 = 1, ff2 = 1; bool high = false;
     Octaver() {
         id = "oct"; name = "Octaver";
-        params = { P("sub1", "Oitava abaixo", 0, 100, 70, "%"), P("sub2", "2 oitavas abaixo", 0, 100, 0, "%"),
-                   P("up", "Oitava acima", 0, 100, 0, "%"), P("dry", "Sinal original", 0, 100, 100, "%"),
+        params = { P("sub1", "Oitava abaixo", 0, 200, 70, "%"), P("sub2", "2 oitavas abaixo", 0, 200, 0, "%"),
+                   P("up", "Oitava acima", 0, 200, 0, "%"), P("dry", "Sinal original", 0, 100, 100, "%"),
                    P("subtone", "Tom do sub", 60, 1000, 250, "Hz", true), P("track", "Tracking", 80, 1000, 300, "Hz", true) };
         finishParams();
     }
@@ -244,7 +255,7 @@ struct Drive : Effect {
     Drive() {
         id = "drive"; name = "Overdrive";
         params = { C("type", "Tipo", "Overdrive|Bass Drive|Fuzz", 0),
-                   P("gain", "Ganho", 0, 100, 40, "%"), P("tone", "Tom", 500, 8000, 3000, "Hz", true),
+                   P("gain", "Ganho", 0, 150, 40, "%"), P("tone", "Tom", 500, 8000, 3000, "Hz", true),
                    P("blend", "Blend", 0, 100, 60, "%"), P("lowcut", "Graves limpos", 20, 500, 150, "Hz", true) };
         finishParams();
     }
@@ -260,7 +271,7 @@ struct Drive : Effect {
     }
     void process(float* L, float* R, int n, bool stereo) override {
         const int type = (int)v[0];
-        const float k = 1.f + std::pow(v[1] / 100.f, 2.f) * 60.f;
+        const float k = 1.f + std::pow(v[1] / 100.f, 2.f) * 60.f;   // 150% ≈ 136x
         const float bl = v[3] / 100.f;
         const float wetGain = 0.7f;
         for (int c = 0; c < (stereo ? 2 : 1); ++c) {
@@ -491,13 +502,13 @@ struct Chorus : Effect {
     Biquad split[2];
     Chorus() {
         id = "chorus"; name = "Chorus"; stereoOut = true;
-        params = { P("rate", "Velocidade", 0.05f, 5, 0.8f, "Hz", true), P("depth", "Profundidade", 0, 100, 50, "%"),
-                   P("delay", "Atraso", 2, 20, 7, "ms"), P("fb", "Realimentação", 0, 80, 0, "%"),
-                   P("mix", "Mix", 0, 100, 50, "%"), P("lowkeep", "Graves sem chorus", 40, 400, 120, "Hz", true) };
+        params = { P("rate", "Velocidade", 0.05f, 5, 0.8f, "Hz", true), P("depth", "Profundidade", 0, 200, 50, "%"),
+                   P("delay", "Atraso", 2, 20, 7, "ms"), P("fb", "Realimentação", 0, 90, 0, "%"),
+                   P("mix", "Mix", 0, 150, 50, "%"), P("lowkeep", "Graves sem chorus", 40, 400, 120, "Hz", true) };
         finishParams();
     }
     void prepare(float rate) override {
-        sr = rate; len = (int)(sr * 0.06f);
+        sr = rate; len = (int)(sr * 0.08f);
         buf[0].assign(len, 0.f); buf[1].assign(len, 0.f); w = 0;
         update();
     }
@@ -521,8 +532,9 @@ struct Chorus : Effect {
             buf[0][w] = hiL + wl * fb; buf[1][w] = hiR + wr * fb;
             if (++w >= len) w = 0;
             phase += inc; if (phase >= 1) phase -= 1;
-            L[i] = lowL + hiL * (1 - mix * 0.5f) + wl * mix;
-            R[i] = lowR + hiR * (1 - mix * 0.5f) + wr * mix;
+            const float dryHi = std::max(0.f, 1 - mix * 0.5f);
+            L[i] = lowL + hiL * dryHi + wl * mix;
+            R[i] = lowR + hiR * dryHi + wr * mix;
         }
     }
 };
@@ -537,11 +549,12 @@ struct Delay : Effect {
         id = "delay"; name = "Delay"; stereoOut = true;
         params = { P("time", "Tempo", 20, 2000, 400, "ms", true), T("sync", "Seguir o TAP", false),
                    C("div", "Divisão", "1/4|1/8|1/8 pontuado|1/4 tercina|1/16", 0),
-                   P("fb", "Repetições", 0, 95, 35, "%"), P("mix", "Mix", 0, 100, 25, "%"),
+                   P("fb", "Repetições", 0, 110, 35, "%"), P("mix", "Mix", 0, 150, 25, "%"),
                    P("hpf", "Graves nas repetições", 20, 1000, 150, "Hz", true),
                    P("lpf", "Agudos nas repetições", 1000, 12000, 5000, "Hz", true),
                    P("modrate", "Modulação (vel.)", 0, 3, 0.3f, "Hz"), P("moddepth", "Modulação (prof.)", 0, 100, 10, "%") };
         finishParams();
+        extra(P("dry", "Sinal original", 0, 100, 100, "%"));
     }
     void prepare(float rate) override {
         sr = rate; len = (int)(sr * 2.6f);
@@ -560,7 +573,7 @@ struct Delay : Effect {
     void process(float* L, float* R, int n, bool stereo) override {
         if (len == 0) return;
         const float target = targetSamples(), fb = v[3] / 100.f, mix = v[4] / 100.f;
-        const float minc = v[7] / sr, mdep = v[8] / 100.f * 0.003f * sr;
+        const float minc = v[7] / sr, mdep = v[8] / 100.f * 0.003f * sr, dryG = v[10] / 100.f;
         for (int i = 0; i < n; ++i) {
             cur += (target - cur) * 0.0005f;
             float d = cur + mdep * std::sin(2 * kPi * phase);
@@ -570,11 +583,12 @@ struct Delay : Effect {
             float xl = L[i], xr = stereo ? R[i] : L[i];
             float wl = buf[0][i0] + (buf[0][i1] - buf[0][i0]) * f;
             float wr = buf[1][i0] + (buf[1][i1] - buf[1][i0]) * f;
-            buf[0][w] = xl + lp[0].run(hp[0].run(wr)) * fb;    // ping-pong leve
-            buf[1][w] = xr + lp[1].run(hp[1].run(wl)) * fb;
+            // ping-pong leve; acima de ~90% satura suave (repetições que crescem sem explodir)
+            buf[0][w] = softSat(xl + lp[0].run(hp[0].run(wr)) * fb);
+            buf[1][w] = softSat(xr + lp[1].run(hp[1].run(wl)) * fb);
             if (++w >= len) w = 0;
-            L[i] = xl + wl * mix;
-            R[i] = xr + wr * mix;
+            L[i] = xl * dryG + wl * mix;
+            R[i] = xr * dryG + wr * mix;
         }
     }
 };
@@ -582,6 +596,7 @@ struct Delay : Effect {
 // ------------------------------------------------------------------ reverb (FDN de 8 linhas)
 
 struct Reverb : Effect {
+    static constexpr float kWet = 1.6f;   // era 0.5: reverb ~10 dB mais forte
     static constexpr int NL = 8;
     std::vector<float> line[NL]; int w[NL] = {0}; int dl[NL] = {0};
     float g[NL] = {0}, damp[NL] = {0}, lpState[NL] = {0};
@@ -592,10 +607,12 @@ struct Reverb : Effect {
     Reverb() {
         id = "reverb"; name = "Reverb"; stereoOut = true;
         params = { C("type", "Tipo", "Sala|Hall|Plate|Spring", 0), P("size", "Tamanho", 0, 100, 50, "%"),
-                   P("predelay", "Pre-delay", 0, 200, 20, "ms"), P("decay", "Decaimento", 0.2f, 10, 2, "s", true),
-                   P("tone", "Tom", 0, 100, 50, "%"), P("lowcut", "Graves no reverb", 20, 800, 150, "Hz", true),
-                   P("mix", "Mix", 0, 100, 20, "%") };
+                   P("predelay", "Pre-delay", 0, 200, 20, "ms"), P("decay", "Decaimento", 0.2f, 20, 2.5f, "s", true),
+                   P("tone", "Tom", 0, 100, 50, "%"), P("lowcut", "Graves no reverb", 20, 800, 100, "Hz", true),
+                   P("mix", "Mix", 0, 150, 35, "%") };
         finishParams();
+        extra(P("dry", "Sinal original", 0, 100, 100, "%"));
+        extra(T("freeze", "Infinito (congelar)", false));
     }
     void prepare(float rate) override {
         sr = rate;
@@ -617,8 +634,8 @@ struct Reverb : Effect {
         const float tone = v[4] / 100.f;
         for (int i = 0; i < NL; ++i) {
             dl[i] = std::clamp((int)(base[t][i] * scale), 16, (int)line[i].size() - 1);
-            g[i] = std::pow(10.f, -3.f * dl[i] / (sr * t60));
-            damp[i] = 0.05f + (1.f - tone) * 0.6f;
+            g[i] = v[9] > 0.5f ? 0.9998f : std::pow(10.f, -3.f * dl[i] / (sr * t60));
+            damp[i] = v[9] > 0.5f ? 0.02f : 0.05f + (1.f - tone) * 0.6f;
         }
         for (auto& a : diff) a.k = t == 2 ? 0.7f : (t == 3 ? 0.75f : 0.6f);
         preLen = std::max(1, (int)(v[2] * 0.001f * sr));
@@ -626,7 +643,8 @@ struct Reverb : Effect {
         if (t == 3) springBand.lowPass(sr, 4000); else springBand.bypass();
     }
     void process(float* L, float* R, int n, bool stereo) override {
-        const float mix = v[6] / 100.f;
+        const float mix = v[6] / 100.f, dryG = v[8] / 100.f;
+        const float inG = v[9] > 0.5f ? 0.f : 0.35f;   // congelado: não entra som novo
         const bool spring = (int)v[0] == 3;
         for (int s = 0; s < n; ++s) {
             float xl = L[s], xr = stereo ? R[s] : L[s];
@@ -646,13 +664,13 @@ struct Reverb : Effect {
             const float h = sum * (2.f / NL);   // matriz de Householder
             float outL = 0, outR = 0;
             for (int i = 0; i < NL; ++i) {
-                line[i][w[i]] = x * 0.35f + (o[i] - h);
+                line[i][w[i]] = x * inG + (o[i] - h);
                 if (++w[i] >= (int)line[i].size()) w[i] = 0;
                 if (i & 1) outR += o[i]; else outL += o[i];
             }
-            outL = lowcut[0].run(outL) * 0.5f; outR = lowcut[1].run(outR) * 0.5f;
-            L[s] = xl + outL * mix;
-            R[s] = xr + outR * mix;
+            outL = lowcut[0].run(outL) * kWet; outR = lowcut[1].run(outR) * kWet;
+            L[s] = xl * dryG + outL * mix;
+            R[s] = xr * dryG + outR * mix;
         }
     }
 };

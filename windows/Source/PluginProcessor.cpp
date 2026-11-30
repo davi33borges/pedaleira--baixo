@@ -24,6 +24,8 @@ SonarBassProcessor::SonarBassProcessor()
     rawMaster = apvts.getRawParameterValue("master");
 }
 
+SonarBassProcessor::~SonarBassProcessor() { stopRecording(); }
+
 AudioProcessorValueTreeState::ParameterLayout SonarBassProcessor::createLayout() {
     AudioProcessorValueTreeState::ParameterLayout layout;
     int version = 1;
@@ -122,7 +124,7 @@ void SonarBassProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer& mi
             }
         } else if (val > 0) {
             if (t == PRESET_PREV) ++pendingPrev; else if (t == PRESET_NEXT) ++pendingNext;
-            else if (t == TAP) ++pendingTap; else if (t == TUNER) ++pendingTuner;
+            else if (t == TAP) ++pendingTap; else if (t == TUNER) ++pendingTuner; else if (t == RECORD) ++pendingRec;
         }
     }
 
@@ -150,6 +152,15 @@ void SonarBassProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer& mi
             mono[(size_t)i] = x * inGain;
         }
         chain.process(mono.data(), outL.data(), outR.data(), m, true);
+        {
+            const ScopedLock sl(writerLock);
+            if (auto* w = activeWet.load()) {
+                const float* ch[2] = { outL.data(), outR.data() };
+                w->write(ch, m);
+                if (auto* d = activeDi.load()) { const float* dch[1] = { mono.data() }; d->write(dch, m); }
+                recFrames += m;
+            }
+        }
         if (nOut >= 2) {
             buffer.copyFrom(0, done, outL.data(), m);
             buffer.copyFrom(1, done, outR.data(), m);
@@ -233,6 +244,51 @@ void SonarBassProcessor::tap() {
         bpm.store(jlimit(30.f, 300.f, 60000.f / avg));
     }
 }
+
+// ------------------------------------------------------------------ gravação
+
+File SonarBassProcessor::recordingsFolder() const {
+    auto d = File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("SonarBass")
+                 .getChildFile(String::fromUTF8("Gravações"));
+    d.createDirectory();
+    return d;
+}
+
+static std::unique_ptr<AudioFormatWriter::ThreadedWriter> makeWriter(const File& f, double sr, int ch, TimeSliceThread& t) {
+    f.deleteFile();
+    auto* os = f.createOutputStream().release();
+    if (!os) return nullptr;
+    WavAudioFormat wav;
+    std::unique_ptr<AudioFormatWriter> w(wav.createWriterFor(os, sr, (unsigned int)ch, 24, {}, 0));
+    if (!w) { delete os; return nullptr; }
+    return std::make_unique<AudioFormatWriter::ThreadedWriter>(w.release(), t, 48000 * 4);
+}
+
+bool SonarBassProcessor::startRecording() {
+    stopRecording();
+    recThread.startThread();
+    const String stamp = Time::getCurrentTime().formatted("%Y-%m-%d_%H-%M-%S");
+    auto wetFile = recordingsFolder().getChildFile("SonarBass_" + stamp + ".wav");
+    wetWriter = makeWriter(wetFile, currentSampleRate, 2, recThread);
+    if (!wetWriter) return false;
+    if (recordDi) diWriter = makeWriter(recordingsFolder().getChildFile("SonarBass_" + stamp + "_DI.wav"), currentSampleRate, 1, recThread);
+    lastRecording = wetFile;
+    recFrames = 0;
+    const ScopedLock sl(writerLock);
+    activeDi = diWriter.get();
+    activeWet = wetWriter.get();
+    return true;
+}
+
+void SonarBassProcessor::stopRecording() {
+    {
+        const ScopedLock sl(writerLock);
+        activeWet = nullptr; activeDi = nullptr;
+    }
+    wetWriter.reset(); diWriter.reset();   // termina de gravar no disco e fecha os arquivos
+}
+
+double SonarBassProcessor::recordingSeconds() const { return recFrames.load() / currentSampleRate; }
 
 // ------------------------------------------------------------------ IR
 
@@ -347,6 +403,7 @@ void SonarBassProcessor::getStateInformation(MemoryBlock& dest) {
     xml->setAttribute("bpm", (double)bpm.load());
     xml->setAttribute("refA", (double)refA);
     xml->setAttribute("tunerMute", tunerMute);
+    xml->setAttribute("recordDi", recordDi);
     StringArray maps;
     for (size_t k = 0; k < ccMap.size(); ++k) if (ccMap[k].load() != NONE) maps.add(String((int)k) + ":" + String(ccMap[k].load()));
     xml->setAttribute("midi", maps.joinIntoString(";"));
@@ -367,6 +424,7 @@ void SonarBassProcessor::setStateInformation(const void* data, int size) {
     bpm.store((float)xml->getDoubleAttribute("bpm", 120));
     refA = (float)xml->getDoubleAttribute("refA", 440);
     tunerMute = xml->getBoolAttribute("tunerMute", true);
+    recordDi = xml->getBoolAttribute("recordDi", false);
     for (auto& c : ccMap) c.store(NONE);
     for (auto& m : StringArray::fromTokens(xml->getStringAttribute("midi"), ";", "")) {
         const int k = m.upToFirstOccurrenceOf(":", false, false).getIntValue();

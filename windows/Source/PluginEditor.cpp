@@ -360,7 +360,9 @@ SonarBassEditor::SonarBassEditor(SonarBassProcessor& p) : AudioProcessorEditor(&
     pedalViewport.setViewedComponent(&pedalRow, false);
     pedalViewport.setScrollBarsShown(false, true);
     addAndMakeVisible(pedalViewport);
-    for (auto* b : { &presetBtn, &prevBtn, &nextBtn, &tunerBtn, &tapBtn }) addAndMakeVisible(b);
+    for (auto* b : { &presetBtn, &prevBtn, &nextBtn, &tunerBtn, &tapBtn, &recBtn }) addAndMakeVisible(b);
+    recBtn.onClick = [this] { toggleRec(); };
+    recBtn.setColour(TextButton::buttonOnColourId, Danger);
     presetBtn.onClick = [this] { presetMenu(); };
     prevBtn.onClick = [this] { proc.stepPreset(-1); layoutPedals(); };
     nextBtn.onClick = [this] { proc.stepPreset(+1); layoutPedals(); };
@@ -370,12 +372,15 @@ SonarBassEditor::SonarBassEditor(SonarBassProcessor& p) : AudioProcessorEditor(&
     struct RightClick : MouseListener {
         SonarBassEditor& ed; int target;
         RightClick(SonarBassEditor& e, int t) : ed(e), target(t) {}
-        void mouseDown(const MouseEvent& ev) override { if (ev.mods.isPopupMenu()) ed.midiMenu(target, ev.eventComponent); }
+        void mouseDown(const MouseEvent& ev) override {
+            if (!ev.mods.isPopupMenu()) return;
+            if (target == SonarBassProcessor::RECORD) ed.recMenu(); else ed.midiMenu(target, ev.eventComponent);
+        }
     };
     static std::vector<std::unique_ptr<RightClick>> listeners;
     auto addRc = [this](Button& b, int t) { listeners.push_back(std::make_unique<RightClick>(*this, t)); b.addMouseListener(listeners.back().get(), false); };
     addRc(prevBtn, SonarBassProcessor::PRESET_PREV); addRc(nextBtn, SonarBassProcessor::PRESET_NEXT);
-    addRc(tapBtn, SonarBassProcessor::TAP); addRc(tunerBtn, SonarBassProcessor::TUNER);
+    addRc(tapBtn, SonarBassProcessor::TAP); addRc(tunerBtn, SonarBassProcessor::TUNER); addRc(recBtn, SonarBassProcessor::RECORD);
 
 #if JucePlugin_Build_Standalone
     if (JUCEApplicationBase::isStandaloneApp()) {
@@ -438,6 +443,7 @@ void SonarBassEditor::resized() {
     presetBtn.setBounds(top.removeFromLeft(280));
     if (audioBtn.isVisible()) audioBtn.setBounds(top.removeFromRight(130));
     auto bottom = r.removeFromBottom(74).reduced(10, 8);
+    recBtn.setBounds(bottom.removeFromRight(120)); bottom.removeFromRight(10);
     const int bw = (bottom.getWidth() - 30) / 4;
     for (auto* b : { &prevBtn, &tunerBtn, &tapBtn, &nextBtn }) { b->setBounds(bottom.removeFromLeft(bw)); bottom.removeFromLeft(10); }
     pedalViewport.setBounds(r.reduced(10, 4));
@@ -475,6 +481,35 @@ void SonarBassEditor::midiMenu(int target, Component* near) {
         if (r == 1) proc.learnTarget.store(target);
         if (r == 2) proc.clearMapping(target);
         repaint();
+    });
+}
+
+void SonarBassEditor::toggleRec() {
+    if (proc.isRecording()) {
+        proc.stopRecording();
+        statusText = juce::String::fromUTF8("Gravação salva");
+    } else if (!proc.startRecording()) {
+        AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "Gravar",
+            juce::String::fromUTF8("Não consegui criar o arquivo em ") + proc.recordingsFolder().getFullPathName());
+    }
+}
+
+void SonarBassEditor::recMenu() {
+    PopupMenu m;
+    const String cur = proc.mappingLabel(SonarBassProcessor::RECORD);
+    m.addItem(4, juce::String::fromUTF8("Salvar também o sinal limpo (DI)"), !proc.isRecording(), proc.recordDi);
+    m.addItem(3, juce::String::fromUTF8("Abrir pasta das gravações"));
+    if (proc.lastRecording.existsAsFile()) m.addItem(5, juce::String::fromUTF8("Mostrar a última gravação"));
+    m.addSeparator();
+    m.addSectionHeader(cur.isEmpty() ? "Sem controle MIDI" : "Controle atual: " + cur);
+    m.addItem(1, "Aprender MIDI (pise/mexa o controle depois)");
+    m.addItem(2, "Apagar MIDI", cur.isNotEmpty());
+    m.showMenuAsync(PopupMenu::Options().withTargetComponent(&recBtn), [this](int r) {
+        if (r == 1) proc.learnTarget.store(SonarBassProcessor::RECORD);
+        if (r == 2) proc.clearMapping(SonarBassProcessor::RECORD);
+        if (r == 3) proc.recordingsFolder().startAsProcess();
+        if (r == 4) proc.recordDi = !proc.recordDi;
+        if (r == 5) proc.lastRecording.revealToUser();
     });
 }
 
@@ -527,6 +562,13 @@ void SonarBassEditor::timerCallback() {
     while (proc.pendingNext.load() > 0) { --proc.pendingNext; proc.stepPreset(+1); layoutPedals(); }
     while (proc.pendingTap.load() > 0) { --proc.pendingTap; proc.tap(); }
     while (proc.pendingTuner.load() > 0) { --proc.pendingTuner; openTuner(!proc.tunerOpen); }
+    while (proc.pendingRec.load() > 0) { --proc.pendingRec; toggleRec(); }
+    {
+        const bool rec = proc.isRecording();
+        const int s = (int)proc.recordingSeconds();
+        recBtn.setToggleState(rec, dontSendNotification);
+        recBtn.setButtonText(rec ? juce::String::fromUTF8("● ") + String(s / 60).paddedLeft('0', 2) + ":" + String(s % 60).paddedLeft('0', 2) : juce::String::fromUTF8("● REC"));
+    }
     presetBtn.setButtonText((proc.presetIndex >= 0 ? String(proc.presetIndex + 1).paddedLeft('0', 2) + juce::String::fromUTF8(" · ") : String()) + proc.presetName);
     tapBtn.setButtonText("TAP " + String(roundToInt(proc.bpm.load())));
     tunerBtn.setToggleState(proc.tunerOpen, dontSendNotification);

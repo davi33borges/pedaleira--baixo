@@ -99,11 +99,13 @@ public:
 private:
     void timerCallback() override;
     void presetMenu();
+    void recMenu();
+    void toggleRec();
     BlueLook look;
     juce::OwnedArray<PedalView> pedals;
     juce::Viewport pedalViewport;
     juce::Component pedalRow;
-    juce::TextButton presetBtn, prevBtn { "< Preset" }, nextBtn { "Preset >" }, tunerBtn { "Afinador" }, tapBtn, audioBtn { juce::String::fromUTF8("Áudio / MIDI") };
+    juce::TextButton presetBtn, prevBtn { "< Preset" }, nextBtn { "Preset >" }, tunerBtn { "Afinador" }, tapBtn, recBtn, audioBtn { juce::String::fromUTF8("Áudio / MIDI") };
     std::unique_ptr<juce::Component> overlay;
     juce::String statusText;
     int cpu = 0;

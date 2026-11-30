@@ -6,6 +6,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -162,11 +167,30 @@ private fun BottomBar(vm: MainViewModel, midiEdit: Boolean, onMidiEdit: () -> Un
         BigButton("Afinador", Modifier.weight(1f), chip = if (midiEdit) Target(TargetKind.TUNER) else null, vm = vm) { vm.openTuner(!vm.tunerOpen) }
         BigButton("TAP ${vm.bpm.roundToInt()}", Modifier.weight(1f), chip = if (midiEdit) Target(TargetKind.TAP) else null, vm = vm, mono = true) { vm.tap() }
         BigButton("Preset ▶", Modifier.weight(1f), chip = if (midiEdit) Target(TargetKind.PRESET_NEXT) else null, vm = vm) { vm.nextPreset() }
+        RecButton(vm, midiEdit)
         Column(Modifier.width(64.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(if (midiEdit) Cyan else Panel)
             .clickable(onClick = onMidiEdit), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text("MIDI", color = if (midiEdit) Bg else Ink, fontWeight = FontWeight.Black, fontSize = 13.sp)
             Text(if (midiEdit) "pronto" else "mapear", color = if (midiEdit) Bg else InkDim, fontSize = 10.sp)
         }
+    }
+}
+
+@Composable
+private fun RecButton(vm: MainViewModel, midiEdit: Boolean) {
+    val pulse by rememberInfiniteTransition(label = "rec").animateFloat(1f, 0.25f,
+        infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "recPulse")
+    Box(Modifier.width(84.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp))
+        .background(if (vm.recording) Danger.copy(alpha = 0.28f) else Panel)
+        .border(1.dp, if (vm.recording) Danger else Line, RoundedCornerShape(12.dp))
+        .clickable { vm.toggleRecording() }, contentAlignment = Alignment.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(11.dp).clip(CircleShape).background(Danger.copy(alpha = if (vm.recording) pulse else 1f)))
+            Spacer(Modifier.width(6.dp))
+            Text(if (vm.recording) "%02d:%02d".format(vm.recSeconds / 60, vm.recSeconds % 60) else "REC",
+                color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp, fontFamily = Mono)
+        }
+        if (midiEdit) LearnChip(vm, Target(TargetKind.RECORD), Cyan, Modifier.align(Alignment.BottomEnd).padding(4.dp))
     }
 }
 
@@ -413,6 +437,16 @@ private fun SettingsPanel(vm: MainViewModel, onClose: () -> Unit) {
                             default = 40f / 46, chip = { LearnChip(vm, Target(TargetKind.MASTER), Cyan) })
                         LevelMeter({ vm.outLevelL }, Modifier.height(70.dp)); Spacer(Modifier.width(3.dp)); LevelMeter({ vm.outLevelR }, Modifier.height(70.dp))
                     }
+                    SectionTitle("GRAVAÇÃO", Modifier.padding(top = 10.dp))
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { vm.changeRecordDi(!vm.recordDi) }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(18.dp).clip(RoundedCornerShape(4.dp)).background(if (vm.recordDi) Cyan else Color.Transparent)
+                            .border(1.5.dp, if (vm.recordDi) Cyan else Line, RoundedCornerShape(4.dp)))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Salvar também o sinal limpo (DI)", color = Ink, fontSize = 13.sp)
+                    }
+                    Text("O botão REC grava o som com efeitos em WAV 24 bits, na pasta Música/SonarBass.",
+                        color = InkDim, fontSize = 10.sp)
                 }
                 SettingsColumn("DESEMPENHO", m(if (wide) Modifier.weight(1f) else Modifier)) {
                     val info = vm.streamInfo

@@ -22,4 +22,8 @@ object Engine {
     external fun nativeLoadIR(data: FloatArray, sampleRate: Int)
     /** [taxa, burst, buffer, canais de entrada, id saída, id entrada, latência em décimos de ms] */
     external fun nativeStreamInfo(): IntArray
+    /** Liga/desliga a gravação. */
+    external fun nativeRecord(on: Boolean)
+    /** Lê o que foi gravado: trincas (L, R com efeitos, sinal limpo). Retorna quantos floats. */
+    external fun nativeRecRead(out: FloatArray): Int
 }

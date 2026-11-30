@@ -371,6 +371,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             TargetKind.TAP -> if (pressed && value > 0) tap()
             TargetKind.TUNER -> if (pressed && value > 0) openTuner(!tunerOpen)
             TargetKind.MASTER -> changeMaster(-40f + v * 46f)
+            TargetKind.RECORD -> if (pressed && value > 0) toggleRecording()
         }
     }
 
@@ -391,7 +392,105 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connectMidi(s: MidiSource) { midi.preferredKey = s.key; prefs.edit().putString("midiKey", s.key).apply(); midi.connect(s) }
 
+    // ---------------- gravação ----------------
+
+    var recording by mutableStateOf(false); private set
+    var recSeconds by mutableStateOf(0); private set
+    /** Também salva o sinal limpo do baixo (DI), para reamplificar depois. */
+    var recordDi by mutableStateOf(prefs.getBoolean("recordDi", false)); private set
+    fun changeRecordDi(on: Boolean) { recordDi = on; prefs.edit().putBoolean("recordDi", on).apply() }
+
+    fun toggleRecording() = if (recording) stopRecording() else startRecording()
+
+    private fun startRecording() {
+        val ctx = getApplication<Application>()
+        val wet = File(ctx.cacheDir, "gravacao.wav")
+        val dry = File(ctx.cacheDir, "gravacao_di.wav")
+        val withDi = recordDi
+        val rate = Engine.nativeStreamInfo()[0].takeIf { it > 0 } ?: 48000
+        recording = true; recSeconds = 0
+        Engine.nativeRecord(true)
+        Thread({
+            val buf = FloatArray(3 * 8192)
+            val bw = java.nio.ByteBuffer.allocate(8192 * 6).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val bd = java.nio.ByteBuffer.allocate(8192 * 3).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            var frames = 0L
+            val fw = java.io.RandomAccessFile(wet, "rw"); fw.setLength(0); fw.write(ByteArray(44))
+            val fd = if (withDi) java.io.RandomAccessFile(dry, "rw").also { it.setLength(0); it.write(ByteArray(44)) } else null
+            var lastTick = 0L
+            while (true) {
+                val n = Engine.nativeRecRead(buf)
+                if (n > 0) {
+                    bw.clear(); bd.clear()
+                    var i = 0
+                    while (i < n) {   // WAV 24 bits: estéreo com efeitos + mono limpo
+                        put24(bw, buf[i]); put24(bw, buf[i + 1])
+                        if (fd != null) put24(bd, buf[i + 2])
+                        i += 3
+                    }
+                    fw.write(bw.array(), 0, bw.position())
+                    fd?.write(bd.array(), 0, bd.position())
+                    frames += n / 3
+                } else if (!recording) break
+                else Thread.sleep(25)
+                val secs = frames / rate
+                if (secs != lastTick) { lastTick = secs; main.post { recSeconds = secs.toInt() } }
+            }
+            wavHeader(fw, frames, rate, 2); fw.close()
+            fd?.let { wavHeader(it, frames, rate, 1); it.close() }
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", java.util.Locale.US).format(java.util.Date())
+            val where = saveToMusic(wet, "SonarBass_$stamp.wav")
+            if (withDi) saveToMusic(dry, "SonarBass_${stamp}_DI.wav")
+            main.post { toast = if (where != null) "Gravação salva em $where" else "Não consegui salvar a gravação" }
+        }, "gravacao").apply { priority = Thread.NORM_PRIORITY + 1; start() }
+    }
+
+    fun stopRecording() {
+        if (!recording) return
+        recording = false
+        Engine.nativeRecord(false)
+    }
+
+    private fun put24(b: java.nio.ByteBuffer, x: Float) {
+        val v = (x.coerceIn(-1f, 1f) * 8_388_607f).toInt()
+        b.put(v.toByte()); b.put((v shr 8).toByte()); b.put((v shr 16).toByte())
+    }
+
+    private fun wavHeader(f: java.io.RandomAccessFile, frames: Long, rate: Int, ch: Int) {
+        val data = frames * ch * 3
+        val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        h.put("RIFF".toByteArray()); h.putInt((36 + data).toInt()); h.put("WAVE".toByteArray())
+        h.put("fmt ".toByteArray()); h.putInt(16); h.putShort(1); h.putShort(ch.toShort()); h.putInt(rate)
+        h.putInt(rate * ch * 3); h.putShort((ch * 3).toShort()); h.putShort(24)
+        h.put("data".toByteArray()); h.putInt(data.toInt())
+        f.seek(0); f.write(h.array())
+    }
+
+    /** Copia para Música/SonarBass (Android 10+) ou a pasta de música do app. Retorna onde salvou. */
+    private fun saveToMusic(tmp: File, name: String): String? {
+        val ctx = getApplication<Application>()
+        val r = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
+                    put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, "Music/SonarBass")
+                }
+                val uri = ctx.contentResolver.insert(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)!!
+                ctx.contentResolver.openOutputStream(uri)!!.use { out -> tmp.inputStream().use { it.copyTo(out, 1 shl 16) } }
+                "Música/SonarBass"
+            } else {
+                val dir = ctx.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC)!!
+                tmp.copyTo(File(dir, name), overwrite = true)
+                dir.absolutePath
+            }
+        }.getOrNull()
+        tmp.delete()
+        return r
+    }
+
     override fun onCleared() {
+        stopRecording()
         saveWorking()
         midi.release(); devices.stop(); tunerThread.quitSafely()
         Engine.nativeStop()

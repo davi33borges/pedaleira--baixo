@@ -111,6 +111,7 @@ enum class TargetKind(val label: String, val continuous: Boolean) {
     TAP("Tap tempo", false),
     TUNER("Afinador", false),
     MASTER("Volume geral", true),
+    RECORD("Gravar", false),
 }
 
 data class Target(val kind: TargetKind, val fx: String = "", val param: String = "")
