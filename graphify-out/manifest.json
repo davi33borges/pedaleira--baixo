@@ -1,0 +1,158 @@
+{
+  ".github/workflows/build.yml": {
+    "mtime": 1796013329.9460974,
+    "seen": 1796013355.7409892,
+    "ast_hash": "1f31fdf32944667fd91baa8efc11b4ad",
+    "semantic_hash": ""
+  },
+  ".github/workflows/windows.yml": {
+    "mtime": 1796013329.9462092,
+    "seen": 1796013355.740996,
+    "ast_hash": "69e956f103a713dc6ba2ca45990c88f9",
+    "semantic_hash": ""
+  },
+  "app/build.gradle.kts": {
+    "mtime": 1796013329.9462092,
+    "seen": 1796013355.7409992,
+    "ast_hash": "eb35bdd7dbaa3c8c7be7877308444978",
+    "semantic_hash": ""
+  },
+  "app/src/main/cpp/chain.h": {
+    "mtime": 1796013329.9463856,
+    "seen": 1796013355.7410007,
+    "ast_hash": "9da470f2b68b3311673f744b254b1ab6",
+    "semantic_hash": ""
+  },
+  "app/src/main/cpp/dsp.h": {
+    "mtime": 1796013329.9463856,
+    "seen": 1796013355.741002,
+    "ast_hash": "a478d2bb50b2db69c0d336568ec2d96b",
+    "semantic_hash": ""
+  },
+  "app/src/main/cpp/engine.cpp": {
+    "mtime": 1796013329.9463856,
+    "seen": 1796013355.7410033,
+    "ast_hash": "7224de53f4102b0bbc80510f7df20bc7",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/AudioDecoder.kt": {
+    "mtime": 1796013329.9466362,
+    "seen": 1796013355.7410047,
+    "ast_hash": "d06514ee555e8d4b8bb912f5ed1f0e36",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/AudioDevices.kt": {
+    "mtime": 1796013329.9466763,
+    "seen": 1796013355.7410061,
+    "ast_hash": "904068e2bee68ffc64740a3d8f211adb",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/Engine.kt": {
+    "mtime": 1796013329.9466763,
+    "seen": 1796013355.7410073,
+    "ast_hash": "be54b389605dd76059576e5c0c5847bd",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/FxModel.kt": {
+    "mtime": 1796013329.9466763,
+    "seen": 1796013355.7410088,
+    "ast_hash": "ca42d63fb36dc302dc9a56846a20fede",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/MainActivity.kt": {
+    "mtime": 1796013329.9466763,
+    "seen": 1796013355.74101,
+    "ast_hash": "bb7d4165310675b866575fc72be39e92",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/MainViewModel.kt": {
+    "mtime": 1796013329.9466763,
+    "seen": 1796013355.7410114,
+    "ast_hash": "cb2d24a0a8f5196a7429c8f638eb5c91",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/MidiHub.kt": {
+    "mtime": 1796013329.9466763,
+    "seen": 1796013355.7410126,
+    "ast_hash": "f9dd4225eaeef2b4ee70a1ba221d7484",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/ui/Controls.kt": {
+    "mtime": 1796013329.9466763,
+    "seen": 1796013355.7410135,
+    "ast_hash": "d7246ff75f212f484cd52bc89d6e72d0",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/ui/MainScreen.kt": {
+    "mtime": 1796013329.9469228,
+    "seen": 1796013355.7410145,
+    "ast_hash": "428258b88f471a32e419d9bd1be680d3",
+    "semantic_hash": ""
+  },
+  "app/src/main/java/com/rarodoce/sonarbass/ui/Theme.kt": {
+    "mtime": 1796013329.9469228,
+    "seen": 1796013355.741016,
+    "ast_hash": "2a946fbfedb2c65d6efac6b4ed65fc5e",
+    "semantic_hash": ""
+  },
+  "build.gradle.kts": {
+    "mtime": 1796013329.9471307,
+    "seen": 1796013355.7410169,
+    "ast_hash": "212e3a76801784f764bece82d6d69d9d",
+    "semantic_hash": ""
+  },
+  "settings.gradle.kts": {
+    "mtime": 1796013329.9471307,
+    "seen": 1796013355.741018,
+    "ast_hash": "d53317f67f194d5a8dc4c2b6b37e9b8a",
+    "semantic_hash": ""
+  },
+  "windows/Source/PluginEditor.cpp": {
+    "mtime": 1796013329.947248,
+    "seen": 1796013355.7410192,
+    "ast_hash": "30bdd59d1aa92fad4ce278047bf6753d",
+    "semantic_hash": ""
+  },
+  "windows/Source/PluginEditor.h": {
+    "mtime": 1796013329.9473488,
+    "seen": 1796013355.7410202,
+    "ast_hash": "e843fcd3d1136e941b3355caba902a1f",
+    "semantic_hash": ""
+  },
+  "windows/Source/PluginProcessor.cpp": {
+    "mtime": 1796013329.9473488,
+    "seen": 1796013355.7410212,
+    "ast_hash": "7d4f4d05552e2b2a8778facdadf40354",
+    "semantic_hash": ""
+  },
+  "windows/Source/PluginProcessor.h": {
+    "mtime": 1796013329.9473488,
+    "seen": 1796013355.741022,
+    "ast_hash": "9a8c2503d1aa3103d75e29714d9e3bd9",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1796013329.9462092,
+    "seen": 1796013355.7410238,
+    "ast_hash": "b346b71acc86fec581a68f93b4ba713f",
+    "semantic_hash": ""
+  },
+  "app/src/main/cpp/CMakeLists.txt": {
+    "mtime": 1796013329.9463649,
+    "seen": 1796013355.7410247,
+    "ast_hash": "cb31ebb189d9898460f528f98e1006d8",
+    "semantic_hash": ""
+  },
+  "windows/CMakeLists.txt": {
+    "mtime": 1796013329.9471307,
+    "seen": 1796013355.7410262,
+    "ast_hash": "c9be72846b539bae5d236b6d14995766",
+    "semantic_hash": ""
+  },
+  "windows/resources/icon.png": {
+    "mtime": 1796013329.9475865,
+    "seen": 1796013355.741027,
+    "ast_hash": "d4502c7d119d14fa1c43c86f85c7b155",
+    "semantic_hash": ""
+  }
+}
