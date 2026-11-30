@@ -424,6 +424,122 @@ void SonarBassEditor::audioMenu() {
 #endif
 }
 
+void SonarBassEditor::layoutPedals() {
+    auto order = proc.getOrder();
+    const int h = pedalViewport.getHeight() - (pedalViewport.isHorizontalScrollBarShown() ? 8 : 0);
+    const int count = (int)order.size();
+    const int w = jmax(96, (pedalViewport.getWidth() - 8 * (count - 1)) / jmin(count, 10));
+    for (int pos = 0; pos < count; ++pos) {
+        auto* pv = pedals[order[(size_t)pos]];
+        pv->position = pos;
+        pv->setBounds(pos * (w + 8), 0, w, h);
+        pv->repaint();
+    }
+    pedalRow.setSize(count * (w + 8) - 8, h);
+}
+
+void SonarBassEditor::paint(Graphics& g) {
+    g.setGradientFill(ColourGradient(Colour(0xFF3F86DE), 0, 0, Colour(0xFF2A5BB5), (float)getWidth(), (float)getHeight(), false));
+    g.fillAll();
+    // logo
+    auto lr = Rectangle<float>(14, 12, 22, 30);
+    g.setColour(Colours::white); g.fillRoundedRectangle(lr, 5);
+    g.setColour(Colour(0xFF2A5BB5)); for (float x : { 0.3f, 0.5f, 0.7f }) g.fillEllipse(lr.getX() + lr.getWidth() * x - 2.5f, lr.getY() + 5, 5, 5);
+    g.fillEllipse(lr.getCentreX() - 5, lr.getBottom() - 13, 10, 10);
+    g.setColour(Ink); g.setFont(FontOptions(20.f, Font::bold)); g.drawText("SonarBass", 44, 10, 140, 34, Justification::left);
+    // medidores e status
+    auto meter = [&](float x, float lvl, const String& label) {
+        Rectangle<float> r(x, 14, 8, 26);
+        g.setColour(Colours::black.withAlpha(0.35f)); g.fillRoundedRectangle(r, 3);
+        const float db = lvl > 0.0005f ? 20 * std::log10(lvl) : -100, frac = jlimit(0.f, 1.f, (db + 48) / 54);
+        g.setColour(db > -1 ? Danger : db > -6 ? Amber : Ok); g.fillRoundedRectangle(r.withTop(r.getBottom() - r.getHeight() * frac), 3);
+        g.setColour(InkDim); g.setFont(FontOptions(10.f)); g.drawText(label, (int)x - 8, 40, 24, 12, Justification::centred);
+    };
+    const float right = (float)(audioBtn.isVisible() ? audioBtn.getX() : getWidth() - 12);
+    meter(right - 300, inLevel, "IN"); meter(right - 284, outLevel, "OUT");
+    g.setColour(Ink); g.setFont(FontOptions(Font::getDefaultMonospacedFontName(), 13.f, Font::plain));
+    g.drawText(statusText, (int)right - 270, 12, 180, 30, Justification::left);
+    const Colour cc = cpu >= 80 ? Danger : cpu >= 50 ? Amber : Ok;
+    g.setColour(cc); g.drawText("CPU " + String(cpu) + "%", (int)right - 88, 12, 80, 30, Justification::right);
+}
+
+void SonarBassEditor::resized() {
+    auto r = getLocalBounds();
+    auto top = r.removeFromTop(54).reduced(12, 9);
+    top.removeFromLeft(180);
+    presetBtn.setBounds(top.removeFromLeft(280));
+    if (audioBtn.isVisible()) audioBtn.setBounds(top.removeFromRight(130));
+    auto bottom = r.removeFromBottom(74).reduced(10, 8);
+    recBtn.setBounds(bottom.removeFromRight(120)); bottom.removeFromRight(10);
+    const int bw = (bottom.getWidth() - 30) / 4;
+    for (auto* b : { &prevBtn, &tunerBtn, &tapBtn, &nextBtn }) { b->setBounds(bottom.removeFromLeft(bw)); bottom.removeFromLeft(10); }
+    pedalViewport.setBounds(r.reduced(10, 4));
+    layoutPedals();
+    if (overlay) overlay->setBounds(r.reduced(10, 4));
+}
+
+void SonarBassEditor::openFx(int fx) {
+    proc.tunerOpen = false; proc.updateMute();
+    overlay = std::make_unique<FxPanel>(*this, fx);
+    addAndMakeVisible(*overlay);
+    resized();
+}
+
+void SonarBassEditor::openTuner(bool open) {
+    proc.tunerOpen = open; proc.updateMute();
+    if (open) { overlay = std::make_unique<TunerPanel>(*this); addAndMakeVisible(*overlay); resized(); }
+    else closeOverlay();
+}
+
+void SonarBassEditor::closeOverlay() {
+    if (proc.tunerOpen) { proc.tunerOpen = false; proc.updateMute(); }
+    overlay.reset();
+    layoutPedals();
+}
+
+void SonarBassEditor::midiMenu(int target, Component* near) {
+    if (target == SonarBassProcessor::NONE) return;
+    PopupMenu m;
+    const String cur = proc.mappingLabel(target);
+    m.addSectionHeader(cur.isEmpty() ? "Sem controle MIDI" : "Controle atual: " + cur);
+    m.addItem(1, "Aprender MIDI (mexa o controle depois)");
+    m.addItem(2, "Apagar MIDI", cur.isNotEmpty());
+    m.showMenuAsync(PopupMenu::Options().withTargetComponent(near), [this, target](int r) {
+        if (r == 1) proc.learnTarget.store(target);
+        if (r == 2) proc.clearMapping(target);
+        repaint();
+    });
+}
+
+void SonarBassEditor::toggleRec() {
+    if (proc.isRecording()) {
+        proc.stopRecording();
+        statusText = juce::String::fromUTF8("Gravação salva");
+    } else if (!proc.startRecording()) {
+        AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "Gravar",
+            juce::String::fromUTF8("Não consegui criar o arquivo em ") + proc.recordingsFolder().getFullPathName());
+    }
+}
+
+void SonarBassEditor::recMenu() {
+    PopupMenu m;
+    const String cur = proc.mappingLabel(SonarBassProcessor::RECORD);
+    m.addItem(4, juce::String::fromUTF8("Salvar também o sinal limpo (DI)"), !proc.isRecording(), proc.recordDi);
+    m.addItem(3, juce::String::fromUTF8("Abrir pasta das gravações"));
+    if (proc.lastRecording.existsAsFile()) m.addItem(5, juce::String::fromUTF8("Mostrar a última gravação"));
+    m.addSeparator();
+    m.addSectionHeader(cur.isEmpty() ? "Sem controle MIDI" : "Controle atual: " + cur);
+    m.addItem(1, "Aprender MIDI (pise/mexa o controle depois)");
+    m.addItem(2, "Apagar MIDI", cur.isNotEmpty());
+    m.showMenuAsync(PopupMenu::Options().withTargetComponent(&recBtn), [this](int r) {
+        if (r == 1) proc.learnTarget.store(SonarBassProcessor::RECORD);
+        if (r == 2) proc.clearMapping(SonarBassProcessor::RECORD);
+        if (r == 3) proc.recordingsFolder().startAsProcess();
+        if (r == 4) proc.recordDi = !proc.recordDi;
+        if (r == 5) proc.lastRecording.revealToUser();
+    });
+}
+
 void SonarBassEditor::presetMenu() {
     PopupMenu m;
     auto all = proc.listPresets();
