@@ -422,13 +422,28 @@ void SonarBassEditor::audioMenu() {
         m.addSeparator();
         m.addSectionHeader(juce::String::fromUTF8("Conectar ASIO (tenta várias configurações)"));
         for (int i = 0; i < asio.size(); ++i) m.addItem(100 + i, asio[i]);
+        m.addSeparator();
+        m.addSectionHeader(juce::String::fromUTF8("Painel do driver (escolher quais entradas/saídas usar)"));
+        for (int i = 0; i < asio.size(); ++i) m.addItem(200 + i, juce::String::fromUTF8("Painel: ") + asio[i]);
     }
     m.addSeparator();
     m.addItem(2, juce::String::fromUTF8("Abrir registro de áudio"));
     m.showMenuAsync(PopupMenu::Options().withTargetComponent(&audioBtn), [this, h, asio](int r) {
         if (r == 1) h->showAudioSettingsDialog();
         if (r == 2) proc.presetsFolder().getParentDirectory().getChildFile("registro-audio.txt").startAsProcess();
-        if (r >= 100) connectAsio(asio[r - 100]);
+        if (r >= 100 && r < 200) connectAsio(asio[r - 100]);
+        if (r >= 200) {
+            // abre o painel do driver mesmo quando ele não inicia (o ASIO4ALL guarda a configuração por programa)
+            auto& dm = h->deviceManager;
+            dm.closeAudioDevice();
+            for (auto* t : dm.getAvailableDeviceTypes())
+                if (t->getTypeName() == "ASIO") {
+                    std::unique_ptr<AudioIODevice> d(t->createDevice(asio[r - 200], asio[r - 200]));
+                    if (d && d->hasControlPanel()) d->showControlPanel();
+                    else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "ASIO", juce::String::fromUTF8("Esse driver não tem painel."));
+                }
+            dm.restartLastAudioDevice();
+        }
     });
 #endif
 }
@@ -458,7 +473,7 @@ void SonarBassEditor::connectAsio(const String& driver) {
         for (double sr : { current, 48000.0, 44100.0 }) {
             if (sr > 0 && !rates.isEmpty() && !rates.contains(sr)) continue;
             tries.push_back({ sr, preferred, ins });
-            for (int bs : { 128, 256 }) if (bs != preferred && (sizes.isEmpty() || sizes.contains(bs))) tries.push_back({ sr, bs, ins });
+            for (int bs : { 512, 256, 128 }) if (bs != preferred && (sizes.isEmpty() || sizes.contains(bs))) tries.push_back({ sr, bs, ins });
         }
     for (auto& t : tries) {
         AudioDeviceManager::AudioDeviceSetup s;
