@@ -38,7 +38,7 @@ target_compile_definitions(SonarBass PUBLIC
 
 # ASIO (menor atraso com placas de áudio no Windows) quando o SDK da Steinberg for informado
 if(SONARBASS_ASIO_SDK)
-    target_compile_definitions(SonarBass PUBLIC JUCE_ASIO=1)
+    target_compile_definitions(SonarBass PUBLIC JUCE_ASIO=1 JUCE_ASIO_DEBUGGING=1)   # registro em Documentos/SonarBass/registro-audio.txt
     target_include_directories(SonarBass PRIVATE ${SONARBASS_ASIO_SDK}/common)
 endif()
 

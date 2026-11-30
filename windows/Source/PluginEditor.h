@@ -99,6 +99,9 @@ public:
 private:
     void timerCallback() override;
     void presetMenu();
+    void audioMenu();
+    void connectAsio(const juce::String& driver);
+    std::unique_ptr<juce::FileLogger> audioLog;
     void recMenu();
     void toggleRec();
     BlueLook look;

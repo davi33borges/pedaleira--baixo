@@ -390,7 +390,12 @@ SonarBassEditor::SonarBassEditor(SonarBassProcessor& p) : AudioProcessorEditor(&
             h->getMuteInputValue().setValue(false);
         }
         addAndMakeVisible(audioBtn);
-        audioBtn.onClick = [] { if (auto* h = StandalonePluginHolder::getInstance()) h->showAudioSettingsDialog(); };
+        audioBtn.onClick = [this] { audioMenu(); };
+        // registro do áudio (ajuda a descobrir por que um driver ASIO não abre)
+        auto logFile = proc.presetsFolder().getParentDirectory().getChildFile("registro-audio.txt");
+        logFile.deleteFile();
+        audioLog = std::make_unique<FileLogger>(logFile, "SonarBass - registro de audio", 0);
+        Logger::setCurrentLogger(audioLog.get());
     }
 #endif
     setResizable(true, true);
@@ -399,7 +404,90 @@ SonarBassEditor::SonarBassEditor(SonarBassProcessor& p) : AudioProcessorEditor(&
     startTimerHz(30);
 }
 
-SonarBassEditor::~SonarBassEditor() { setLookAndFeel(nullptr); }
+SonarBassEditor::~SonarBassEditor() {
+    if (audioLog && Logger::getCurrentLogger() == audioLog.get()) Logger::setCurrentLogger(nullptr);
+    setLookAndFeel(nullptr);
+}
+
+void SonarBassEditor::audioMenu() {
+#if JucePlugin_Build_Standalone
+    auto* h = StandalonePluginHolder::getInstance();
+    if (!h) return;
+    PopupMenu m;
+    m.addItem(1, juce::String::fromUTF8("Configurações de áudio e MIDI…"));
+    StringArray asio;
+    for (auto* t : h->deviceManager.getAvailableDeviceTypes())
+        if (t->getTypeName() == "ASIO") { t->scanForDevices(); asio = t->getDeviceNames(); }
+    if (!asio.isEmpty()) {
+        m.addSeparator();
+        m.addSectionHeader(juce::String::fromUTF8("Conectar ASIO (tenta várias configurações)"));
+        for (int i = 0; i < asio.size(); ++i) m.addItem(100 + i, asio[i]);
+    }
+    m.addSeparator();
+    m.addItem(2, juce::String::fromUTF8("Abrir registro de áudio"));
+    m.showMenuAsync(PopupMenu::Options().withTargetComponent(&audioBtn), [this, h, asio](int r) {
+        if (r == 1) h->showAudioSettingsDialog();
+        if (r == 2) proc.presetsFolder().getParentDirectory().getChildFile("registro-audio.txt").startAsProcess();
+        if (r >= 100) connectAsio(asio[r - 100]);
+    });
+#endif
+}
+
+/** Abre um driver ASIO tentando combinações seguras (só entradas/saídas 1-2, buffer e taxa que o driver prefere). */
+void SonarBassEditor::connectAsio(const String& driver) {
+#if JucePlugin_Build_Standalone
+    auto* h = StandalonePluginHolder::getInstance();
+    if (!h) return;
+    auto& dm = h->deviceManager;
+    Logger::writeToLog("=== Conectar ASIO: " + driver);
+    dm.closeAudioDevice();
+    dm.setCurrentAudioDeviceType("ASIO", false);
+    int preferred = 512; double current = 0; Array<double> rates; Array<int> sizes;
+    if (auto* t = dm.getCurrentDeviceTypeObject()) {
+        std::unique_ptr<AudioIODevice> probe(t->createDevice(driver, driver));
+        if (probe) {
+            preferred = probe->getDefaultBufferSize(); rates = probe->getAvailableSampleRates();
+            sizes = probe->getAvailableBufferSizes(); current = probe->getCurrentSampleRate();
+            Logger::writeToLog("driver: buffer preferido " + String(preferred) + ", taxa atual " + String(current)
+                + ", entradas " + String(probe->getInputChannelNames().size()) + ", saidas " + String(probe->getOutputChannelNames().size()));
+        }
+    }
+    struct Try { double sr; int bs; int ins; };
+    std::vector<Try> tries;
+    for (int ins : { 2, 1, 0 })
+        for (double sr : { current, 48000.0, 44100.0 }) {
+            if (sr > 0 && !rates.isEmpty() && !rates.contains(sr)) continue;
+            tries.push_back({ sr, preferred, ins });
+            for (int bs : { 128, 256 }) if (bs != preferred && (sizes.isEmpty() || sizes.contains(bs))) tries.push_back({ sr, bs, ins });
+        }
+    for (auto& t : tries) {
+        AudioDeviceManager::AudioDeviceSetup s;
+        s.outputDeviceName = s.inputDeviceName = driver;
+        s.sampleRate = t.sr; s.bufferSize = t.bs;
+        s.useDefaultInputChannels = s.useDefaultOutputChannels = false;
+        s.inputChannels.setRange(0, t.ins, true);
+        s.outputChannels.setRange(0, 2, true);
+        const String err = dm.setAudioDeviceSetup(s, true);
+        Logger::writeToLog("tentativa taxa " + String(t.sr) + " buffer " + String(t.bs) + " entradas " + String(t.ins) + ": "
+                           + (err.isEmpty() ? String("OK") : err));
+        if (err.isEmpty() && dm.getCurrentAudioDevice() != nullptr) {
+            h->saveAudioDeviceState();
+            auto* d = dm.getCurrentAudioDevice();
+            String msg = juce::String::fromUTF8("Conectado em ") + driver + "\n" + String(d->getCurrentSampleRate(), 0) + " Hz, buffer "
+                + String(d->getCurrentBufferSizeSamples());
+            if (t.ins == 0) msg += juce::String::fromUTF8("\n\nAtenção: só a saída abriu, sem entrada. No painel do ASIO4ALL, ligue a entrada da sua placa.");
+            AlertWindow::showMessageBoxAsync(MessageBoxIconType::InfoIcon, "ASIO", msg);
+            return;
+        }
+    }
+    dm.setCurrentAudioDeviceType("Windows Audio", true);
+    AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "ASIO",
+        juce::String::fromUTF8("O driver ") + driver + juce::String::fromUTF8(" não iniciou em nenhuma configuração. Voltei para o Windows Audio.\n\n"
+        "Me envie o arquivo Documentos\\SonarBass\\registro-audio.txt (menu Áudio / MIDI → Abrir registro de áudio)."));
+#else
+    ignoreUnused(driver);
+#endif
+}
 
 void SonarBassEditor::layoutPedals() {
     auto order = proc.getOrder();
