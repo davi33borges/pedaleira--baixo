@@ -384,7 +384,11 @@ SonarBassEditor::SonarBassEditor(SonarBassProcessor& p) : AudioProcessorEditor(&
 
 #if JucePlugin_Build_Standalone
     if (JUCEApplicationBase::isStandaloneApp()) {
-        if (auto* h = StandalonePluginHolder::getInstance()) h->getMuteInputValue().setValue(false);   // pedaleira: a entrada precisa tocar
+        if (auto* h = StandalonePluginHolder::getInstance()) {
+            // pedaleira: a entrada sempre toca (sem o "Mute audio input" do JUCE, que também é salvo nas configurações)
+            h->processorHasPotentialFeedbackLoop = false;
+            h->getMuteInputValue().setValue(false);
+        }
         addAndMakeVisible(audioBtn);
         audioBtn.onClick = [] { if (auto* h = StandalonePluginHolder::getInstance()) h->showAudioSettingsDialog(); };
     }
