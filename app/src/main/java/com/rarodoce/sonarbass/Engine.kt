@@ -4,7 +4,9 @@ package com.rarodoce.sonarbass
 object Engine {
     init { System.loadLibrary("sonarbass") }
 
-    external fun nativeStart(inputId: Int, outputId: Int, bufferMul: Int): Boolean
+    external fun nativeStart(inputId: Int, outputId: Int, bufferMul: Int, compat: Boolean): Boolean
+    /** Bip de teste de 1 s na saída. */
+    external fun nativeBeep()
     external fun nativeStop()
     /** JSON com todos os efeitos e parâmetros (fonte única da verdade: o C++). */
     external fun nativeDescribe(): String

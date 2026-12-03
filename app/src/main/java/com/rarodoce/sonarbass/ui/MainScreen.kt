@@ -431,6 +431,9 @@ private fun SettingsPanel(vm: MainViewModel, onClose: () -> Unit) {
                 }
                 SettingsColumn("SAÍDA", m(if (wide) Modifier.weight(1f) else Modifier)) {
                     DeviceList(vm.outputs, vm.outputKey) { vm.selectOutput(it) }
+                    SmallButton("Tocar bip de teste", Cyan, Modifier.fillMaxWidth().padding(top = 8.dp)) { vm.beep() }
+                    Text("Se o bip não sair, a saída escolhida não está tocando (o problema não é o baixo).",
+                        color = InkDim, fontSize = 10.sp)
                     SectionTitle("VOLUME GERAL", Modifier.padding(top = 10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         KnobCell("Volume", "%+.1f dB".format(vm.masterDb), (vm.masterDb + 40) / 46, { vm.changeMaster(it * 46 - 40) }, Cyan,
@@ -451,6 +454,11 @@ private fun SettingsPanel(vm: MainViewModel, onClose: () -> Unit) {
                 SettingsColumn("DESEMPENHO", m(if (wide) Modifier.weight(1f) else Modifier)) {
                     val info = vm.streamInfo
                     Text(if (info[0] > 0) "${info[0]} Hz · buffer ${info[2]} amostras" else "Áudio parado", color = Ink, fontSize = 13.sp, fontFamily = Mono)
+                    if (info[0] > 0) {
+                        Text("Aberto de verdade:", color = InkDim, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+                        Text("saída → ${vm.openedOut ?: "id ${info[4]}"}", color = Ink, fontSize = 11.sp)
+                        Text("entrada → ${vm.openedIn ?: "id ${info[5]}"}", color = Ink, fontSize = 11.sp)
+                    }
                     Text("Atraso total estimado: %.1f ms".format(info[6] / 10f), color = if (info[6] > 200) Accent else Ok, fontSize = 13.sp,
                         modifier = Modifier.padding(top = 4.dp))
                     if (info[0] > 0) {
@@ -471,6 +479,14 @@ private fun SettingsPanel(vm: MainViewModel, onClose: () -> Unit) {
                         }
                     }
                     Text("Comece no Ultra baixo; se estalar, suba um nível.", color = InkDim, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(10.dp)).clickable { vm.changeCompat(!vm.compatMode) }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(18.dp).clip(RoundedCornerShape(4.dp)).background(if (vm.compatMode) Cyan else Color.Transparent)
+                            .border(1.5.dp, if (vm.compatMode) Cyan else Line, RoundedCornerShape(4.dp)))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Modo compatível (placa/pedal USB sem som)", color = Ink, fontSize = 13.sp)
+                    }
+                    Text("Abre a placa no modo compartilhado do Android. Use se o bip de teste não sair.", color = InkDim, fontSize = 10.sp)
                     SmallButton("Reiniciar áudio", Ink, Modifier.padding(top = 10.dp)) { vm.restart() }
                 }
                 SettingsColumn("MIDI", m(if (wide) Modifier.weight(1f) else Modifier)) {

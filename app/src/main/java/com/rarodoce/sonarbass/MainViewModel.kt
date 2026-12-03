@@ -52,6 +52,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var inGainDb by mutableFloatStateOf(prefs.getFloat("inGain", 0f)); private set
     var masterDb by mutableFloatStateOf(prefs.getFloat("master", 0f)); private set
     var bufferMul by mutableIntStateOf(prefs.getInt("bufferMul", 2)); private set
+    var compatMode by mutableStateOf(prefs.getBoolean("compatMode", false)); private set
+    var openedOut by mutableStateOf<String?>(null); private set
+    var openedIn by mutableStateOf<String?>(null); private set
     var streamInfo by mutableStateOf(IntArray(14)); private set
     var inLevel by mutableFloatStateOf(0f); private set
     var outLevelL by mutableFloatStateOf(0f); private set
@@ -120,9 +123,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun restart() {
         if (!hasPermission) return
-        running = Engine.nativeStart(pickInput()?.id ?: 0, pickOutput()?.id ?: 0, bufferMul)
+        running = Engine.nativeStart(pickInput()?.id ?: 0, pickOutput()?.id ?: 0, bufferMul, compatMode)
         applyAll()
-        main.postDelayed({ streamInfo = Engine.nativeStreamInfo() }, 400)
+        main.postDelayed({
+            streamInfo = Engine.nativeStreamInfo()
+            openedOut = if (running) devices.nameOf(streamInfo[4], false) else null
+            openedIn = if (running) devices.nameOf(streamInfo[5], true) else null
+        }, 400)
         if (!running) toast = "Não consegui abrir a entrada/saída de áudio"
     }
 
@@ -131,6 +138,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun changeInChannel(c: Int) { inChannel = c; prefs.edit().putInt("inChannel", c).apply(); Engine.nativeSetInput(inGainDb, c) }
     fun changeInGain(db: Float) { inGainDb = db; prefs.edit().putFloat("inGain", db).apply(); Engine.nativeSetInput(db, inChannel) }
     fun changeMaster(db: Float) { masterDb = db; prefs.edit().putFloat("master", db).apply(); Engine.nativeSetMaster(db) }
+    fun changeCompat(on: Boolean) { compatMode = on; prefs.edit().putBoolean("compatMode", on).apply(); restart() }
+    fun beep() { Engine.nativeBeep() }
     fun changeBuffer(m: Int) { bufferMul = m; prefs.edit().putInt("bufferMul", m).apply(); restart() }
 
     fun pollMeters() {

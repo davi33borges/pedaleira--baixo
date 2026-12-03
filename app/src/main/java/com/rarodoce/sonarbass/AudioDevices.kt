@@ -44,6 +44,9 @@ class AudioDevices(context: Context, private val onChange: () -> Unit) {
         .distinctBy { it.key }.sortedByDescending { it.isUsb }
     fun outputs() = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapNotNull { AudioDev.from(it, false) }
         .distinctBy { it.key }.sortedByDescending { it.isUsb }
+    /** Nome de um aparelho pelo id (o que o Android abriu de verdade). */
+    fun nameOf(id: Int, input: Boolean): String? = am.getDevices(if (input) AudioManager.GET_DEVICES_INPUTS else AudioManager.GET_DEVICES_OUTPUTS)
+        .firstOrNull { it.id == id }?.let { d -> (AudioDev.from(d, input)?.let { "${it.name} (${it.typeLabel})" }) ?: (d.productName?.toString() ?: "Áudio") }
     fun start() = am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
     fun stop() = am.unregisterAudioDeviceCallback(cb)
 }

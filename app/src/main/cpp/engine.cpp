@@ -1,6 +1,7 @@
 // SonarBass: entrada da placa → cadeia de efeitos → saída, com o menor atraso possível (Oboe full-duplex).
 
 #include <jni.h>
+#include <cmath>
 #include <cstring>
 #include <oboe/Oboe.h>
 #include <oboe/FullDuplexStream.h>
@@ -30,11 +31,15 @@ public:
     float mono[kMaxBlock], bufL[kMaxBlock], bufR[kMaxBlock];
     std::atomic<float> loadPeak{0};
     std::atomic<bool> restarting{false};
+    bool compat = false;                     // modo compatível: compartilhado e sem preset de entrada especial
+    std::atomic<int> beepLeft{0};            // amostras restantes do bip de teste
+    double beepPhase = 0;
 
     bool startAudio() {
         oboe::AudioStreamBuilder ob;
+        const auto sharing = compat ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive;
         ob.setDirection(oboe::Direction::Output)->setDeviceId(outDevice)
-          ->setPerformanceMode(oboe::PerformanceMode::LowLatency)->setSharingMode(oboe::SharingMode::Exclusive)
+          ->setPerformanceMode(oboe::PerformanceMode::LowLatency)->setSharingMode(sharing)
           ->setFormat(oboe::AudioFormat::Float)->setChannelCount(oboe::ChannelCount::Stereo)
           ->setDataCallback(this)->setErrorCallback(this);
         oboe::Result r = ob.openStream(out);
@@ -43,11 +48,11 @@ public:
 
         oboe::AudioStreamBuilder ib;
         ib.setDirection(oboe::Direction::Input)->setDeviceId(inDevice)
-          ->setPerformanceMode(oboe::PerformanceMode::LowLatency)->setSharingMode(oboe::SharingMode::Exclusive)
+          ->setPerformanceMode(oboe::PerformanceMode::LowLatency)->setSharingMode(sharing)
           ->setFormat(oboe::AudioFormat::Float)->setSampleRate(out->getSampleRate())
           ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
           ->setChannelCount(oboe::ChannelCount::Stereo)->setChannelConversionAllowed(true)
-          ->setInputPreset(oboe::InputPreset::VoicePerformance)   // caminho de gravação para tocar ao vivo (menor atraso)
+          ->setInputPreset(compat ? oboe::InputPreset::Unprocessed : oboe::InputPreset::VoicePerformance)   // caminho de gravação para tocar ao vivo (menor atraso)
           ->setErrorCallback(this);
         r = ib.openStream(in);
         if (r != oboe::Result::OK) { ib.setInputPreset(oboe::InputPreset::Unprocessed); r = ib.openStream(in); }
@@ -109,6 +114,18 @@ public:
         }
         chain.process(mono, bufL, bufR, n);
         for (int i = 0; i < n; ++i) { o[i * 2] = bufL[i]; o[i * 2 + 1] = bufR[i]; }
+        // bip de teste: confirma que a saída escolhida toca (sem depender da entrada)
+        if (beepLeft.load(std::memory_order_relaxed) > 0) {
+            int left = beepLeft.load();
+            const double inc = 440.0 / chain.sampleRate;
+            for (int i = 0; i < n && left > 0; ++i, --left) {
+                const float env = std::min(1.f, std::min(left, 4800) / 4800.f);
+                const float b = 0.25f * env * (float)std::sin(2 * 3.14159265358979 * beepPhase);
+                beepPhase += inc; if (beepPhase >= 1) beepPhase -= 1;
+                o[i * 2] += b; o[i * 2 + 1] += b;
+            }
+            beepLeft.store(left);
+        }
         for (int i = n; i < numOut; ++i) { o[i * 2] = 0; o[i * 2 + 1] = 0; }
         if (recording.load(std::memory_order_relaxed)) {
             // fila sem trava para a thread de gravação: L, R (com efeitos) e o sinal limpo (DI), por amostra
@@ -136,14 +153,17 @@ extern "C" {
 
 #define JNI(ret, name) JNIEXPORT ret JNICALL Java_com_rarodoce_sonarbass_Engine_##name
 
-JNI(jboolean, nativeStart)(JNIEnv*, jobject, jint inId, jint outId, jint bufMul) {
+JNI(jboolean, nativeStart)(JNIEnv*, jobject, jint inId, jint outId, jint bufMul, jboolean compat) {
     auto& e = E();
     e.stopAll();
-    e.inDevice = inId; e.outDevice = outId; e.bufferMul = std::clamp((int)bufMul, 1, 16);
+    e.inDevice = inId; e.outDevice = outId; e.bufferMul = std::clamp((int)bufMul, 1, 16); e.compat = compat;
     return e.startAudio();
 }
 
 JNI(void, nativeStop)(JNIEnv*, jobject) { if (gEngine) gEngine->stopAll(); }
+
+/** Bip de 440 Hz por 1 segundo na saída. */
+JNI(void, nativeBeep)(JNIEnv*, jobject) { auto& e = E(); e.beepLeft.store((int)e.chain.sampleRate); }
 
 JNI(jstring, nativeDescribe)(JNIEnv* env, jobject) { return env->NewStringUTF(E().chain.describe().c_str()); }
 
