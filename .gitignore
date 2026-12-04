@@ -8,3 +8,7 @@ local.properties
 captures/
 windows/build/
 dist/
+
+# graphify (regenerável)
+graphify-out/cache/
+graphify-out/graph.html
