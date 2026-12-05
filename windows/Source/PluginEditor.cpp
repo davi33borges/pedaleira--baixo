@@ -409,6 +409,137 @@ SonarBassEditor::~SonarBassEditor() {
     setLookAndFeel(nullptr);
 }
 
+#if JucePlugin_Build_Standalone
+/** Abre um driver ASIO tentando várias combinações (buffer/taxa que o driver aceita, só entradas/saídas 1-2).
+    Alguns drivers de fabricante (ex.: Tascam) recusam começar com o buffer herdado de outro driver. */
+static bool connectAsioDriver(StandalonePluginHolder* h, const String& driver, String& msg) {
+    auto& dm = h->deviceManager;
+    Logger::writeToLog("=== Conectar ASIO: " + driver);
+    dm.closeAudioDevice();
+    Thread::sleep(300);
+    dm.setCurrentAudioDeviceType("ASIO", true);
+    int preferred = 256; double current = 0; Array<double> rates; Array<int> sizes;
+    if (auto* t = dm.getCurrentDeviceTypeObject()) {
+        std::unique_ptr<AudioIODevice> probe(t->createDevice(driver, driver));
+        if (probe) {
+            preferred = probe->getDefaultBufferSize(); rates = probe->getAvailableSampleRates();
+            sizes = probe->getAvailableBufferSizes(); current = probe->getCurrentSampleRate();
+            Logger::writeToLog("driver: buffer preferido " + String(preferred) + ", taxa atual " + String(current)
+                + ", buffers " + String(sizes.size()) + ", entradas " + String(probe->getInputChannelNames().size())
+                + ", saidas " + String(probe->getOutputChannelNames().size()));
+        }
+    }
+    Thread::sleep(200);
+    struct Try { double sr; int bs; int ins; };
+    std::vector<Try> tries;
+    for (int ins : { 2, 1 })
+        for (double sr : { current, 48000.0, 44100.0 }) {
+            if (sr > 0 && !rates.isEmpty() && !rates.contains(sr)) continue;
+            bool dup = false; for (auto& t : tries) dup |= (t.sr == sr && t.ins == ins);
+            if (dup) continue;
+            tries.push_back({ sr, preferred, ins });
+            for (int bs : { 128, 256, 512, 64 })
+                if (bs != preferred && (sizes.isEmpty() || sizes.contains(bs))) tries.push_back({ sr, bs, ins });
+        }
+    for (auto& t : tries) {
+        AudioDeviceManager::AudioDeviceSetup s;
+        s.outputDeviceName = s.inputDeviceName = driver;
+        s.sampleRate = t.sr; s.bufferSize = t.bs;
+        s.useDefaultInputChannels = s.useDefaultOutputChannels = false;
+        s.inputChannels.setRange(0, t.ins, true);
+        s.outputChannels.setRange(0, 2, true);
+        const String err = dm.setAudioDeviceSetup(s, true);
+        Logger::writeToLog("tentativa taxa " + String(t.sr) + " buffer " + String(t.bs) + " entradas " + String(t.ins) + ": "
+                           + (err.isEmpty() ? String("OK") : err));
+        if (err.isEmpty() && dm.getCurrentAudioDevice() != nullptr) {
+            h->saveAudioDeviceState();
+            auto* d = dm.getCurrentAudioDevice();
+            const double sr = d->getCurrentSampleRate();
+            const int lat = d->getInputLatencyInSamples() + d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples();
+            msg = String::fromUTF8("Conectado: ") + String(sr, 0) + " Hz, buffer " + String(d->getCurrentBufferSizeSamples())
+                + String::fromUTF8(" · atraso ≈ ") + String(lat * 1000.0 / sr, 1) + " ms";
+            return true;
+        }
+        Thread::sleep(150);
+    }
+    msg = String::fromUTF8("O driver não iniciou em nenhuma configuração. Feche outros programas de áudio, abra o Painel do driver, "
+                           "confira a taxa (44,1/48 kHz) e tente de novo. Detalhes: menu Áudio / MIDI → Abrir registro de áudio.");
+    return false;
+}
+
+/** Janela de áudio: escolha da placa ASIO (conecta testando combinações) + ajustes finos do JUCE. */
+class AudioSetupPanel : public Component {
+public:
+    explicit AudioSetupPanel(StandalonePluginHolder* holder) : h(holder) {
+        addAndMakeVisible(title); title.setFont(FontOptions(15.f, Font::bold));
+        title.setText(String::fromUTF8("Placa de áudio (ASIO, menor atraso)"), dontSendNotification);
+        addAndMakeVisible(drivers);
+        for (auto* t : h->deviceManager.getAvailableDeviceTypes())
+            if (t->getTypeName() == "ASIO") { t->scanForDevices(); drivers.addItemList(t->getDeviceNames(), 1); }
+        if (drivers.getNumItems() == 0) drivers.addItem(String::fromUTF8("Nenhum driver ASIO instalado"), 1), drivers.setEnabled(false);
+        if (auto* d = h->deviceManager.getCurrentAudioDevice())
+            if (d->getTypeName() == "ASIO") drivers.setText(d->getName(), dontSendNotification);
+        if (drivers.getSelectedId() == 0) drivers.setSelectedItemIndex(0, dontSendNotification);
+        addAndMakeVisible(connect); connect.setButtonText("Conectar");
+        connect.setEnabled(drivers.isEnabled());
+        connect.onClick = [this] {
+            status.setText(String::fromUTF8("Conectando… (pode levar alguns segundos)"), dontSendNotification);
+            connect.setEnabled(false);
+            const String drv = drivers.getText();
+            Timer::callAfterDelay(50, [this, drv] {
+                String msg;
+                const bool ok = connectAsioDriver(h, drv, msg);
+                status.setColour(Label::textColourId, ok ? Colour(0xFF5EE6A8) : Colour(0xFFFFD166));
+                status.setText(msg, dontSendNotification);
+                connect.setEnabled(true);
+            });
+        };
+        addAndMakeVisible(panel); panel.setButtonText("Painel do driver");
+        panel.setEnabled(drivers.isEnabled());
+        panel.onClick = [this] {
+            auto* cur = h->deviceManager.getCurrentAudioDevice();
+            if (cur && cur->getName() == drivers.getText() && cur->hasControlPanel()) { cur->showControlPanel(); return; }
+            for (auto* t : h->deviceManager.getAvailableDeviceTypes())
+                if (t->getTypeName() == "ASIO") {
+                    h->deviceManager.closeAudioDevice();
+                    std::unique_ptr<AudioIODevice> d(t->createDevice(drivers.getText(), drivers.getText()));
+                    if (d && d->hasControlPanel()) d->showControlPanel();
+                }
+        };
+        addAndMakeVisible(status);
+        status.setFont(FontOptions(13.f));
+        status.setColour(Label::textColourId, Colours::white.withAlpha(0.8f));
+        status.setText(String::fromUTF8("Escolha a placa e clique em Conectar. O app testa as combinações que o driver aceita."), dontSendNotification);
+        status.setJustificationType(Justification::topLeft);
+        addAndMakeVisible(advTitle); advTitle.setFont(FontOptions(13.f, Font::bold));
+        advTitle.setText(String::fromUTF8("Ajustes finos (buffer, taxa, canais, MIDI)"), dontSendNotification);
+        selector = std::make_unique<AudioDeviceSelectorComponent>(h->deviceManager, 0, 2, 0, 2, true, false, false, false);
+        addAndMakeVisible(*selector);
+        setSize(600, 620);
+    }
+    void paint(Graphics& g) override { g.fillAll(Colour(0xFF234A8C)); }
+    void resized() override {
+        auto r = getLocalBounds().reduced(16);
+        title.setBounds(r.removeFromTop(24));
+        auto row = r.removeFromTop(34);
+        panel.setBounds(row.removeFromRight(140)); row.removeFromRight(8);
+        connect.setBounds(row.removeFromRight(110)); row.removeFromRight(8);
+        drivers.setBounds(row);
+        r.removeFromTop(6);
+        status.setBounds(r.removeFromTop(44));
+        r.removeFromTop(8);
+        advTitle.setBounds(r.removeFromTop(22));
+        selector->setBounds(r);
+    }
+private:
+    StandalonePluginHolder* h;
+    Label title, status, advTitle;
+    ComboBox drivers;
+    TextButton connect, panel;
+    std::unique_ptr<AudioDeviceSelectorComponent> selector;
+};
+#endif
+
 void SonarBassEditor::audioMenu() {
 #if JucePlugin_Build_Standalone
     auto* h = StandalonePluginHolder::getInstance();
@@ -418,7 +549,15 @@ void SonarBassEditor::audioMenu() {
     m.addSeparator();
     m.addItem(2, juce::String::fromUTF8("Abrir registro de áudio"));
     m.showMenuAsync(PopupMenu::Options().withTargetComponent(&audioBtn), [this, h](int r) {
-        if (r == 1) h->showAudioSettingsDialog();
+        if (r == 1) {
+            DialogWindow::LaunchOptions o;
+            o.content.setOwned(new AudioSetupPanel(h));
+            o.dialogTitle = juce::String::fromUTF8("Configurações de áudio e MIDI");
+            o.dialogBackgroundColour = Colour(0xFF234A8C);
+            o.useNativeTitleBar = true;
+            o.resizable = true;
+            o.launchAsync();
+        }
         if (r == 2) proc.presetsFolder().getParentDirectory().getChildFile("registro-audio.txt").startAsProcess();
     });
 #endif
